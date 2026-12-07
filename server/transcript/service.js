@@ -1,13 +1,7 @@
+
 // getTranscript(videoId, lang): the full flow, returning the JSON the page expects.
 // Reads the captions YouTube already publishes (manual or auto-generated).
 // It does NOT transcribe audio and never invents text.
-//
-// lang:
-//   "auto" (default)  the language the video is spoken in: English → English,
-//                     Hindi → Hindi, Urdu → Roman Urdu (title included)
-//   "ur"              Urdu in Roman Urdu      "ur-arab"  Urdu in Urdu script
-//   any other code    that language; if the video has none, YouTube's
-//                     translation into it (e.g. "en" → English translation)
 
 import { HttpError } from "./errors.js";
 import { getPlayer } from "./player.js";
@@ -16,29 +10,43 @@ import { hasUrduScript, toRomanUrdu } from "./romanUrdu.js";
 import { getSupadataTranscript } from "./supadata.js";
 
 async function getYouTubeTranscript(videoId, preferredLang = "auto") {
-  const found = await getPlayer(videoId);
+  // Production gets one shared 15-second budget for all YouTube requests.
+  // Local behavior remains unchanged.
+  const deadline =
+    process.env.VERCEL === "1" ? Date.now() + 15000 : null;
+
+  const found = await getPlayer(videoId, deadline);
   const { player } = found;
   let { tracks } = found;
   const playability = player?.playabilityStatus?.status;
+
   if (!player || playability === "ERROR") {
     throw new HttpError(404, "This video is unavailable. It may be private, deleted or the link is wrong.");
   }
+
   if (!tracks?.length) {
     const reason = [player?.playabilityStatus?.reason, player?.playabilityStatus?.messages?.join(" ")].join(" ");
+
     if (/private/i.test(reason)) {
       throw new HttpError(404, "This video is private, so its transcript cannot be shown.");
     }
+
     if (/members/i.test(reason)) {
       throw new HttpError(404, "This video is for channel members only, so its transcript cannot be shown.");
     }
+
     if (playability === "LOGIN_REQUIRED") {
       throw new HttpError(503, "YouTube blocked this request (age-restricted video or bot check). Please try again later.");
     }
+
     throw new HttpError(404, "This video has no captions, so there is no transcript to show.");
   }
 
   tracks = tracks.filter((t) => t?.baseUrl && t.languageCode);
-  if (!tracks.length) throw new HttpError(404, "This video has no captions, so there is no transcript to show.");
+
+  if (!tracks.length) {
+    throw new HttpError(404, "This video has no captions, so there is no transcript to show.");
+  }
 
   const requested = preferredLang.toLowerCase();
   const track = pickTrack(tracks, requested === "ur-arab" ? "ur" : requested);
@@ -47,42 +55,78 @@ async function getYouTubeTranscript(videoId, preferredLang = "auto") {
 
   let segments = [];
   let translatedFrom = null;
+
   if (trackLang !== wanted) {
-    // No captions in the requested language: ask YouTube to translate the
-    // best track. If YouTube can't, fall back to the original language.
     const url = new URL(track.baseUrl);
     url.searchParams.set("tlang", wanted);
-    segments = await fetchSegments(url.toString());
-    if (segments.length) translatedFrom = { code: track.languageCode, name: trackName(track) };
+    segments = await fetchSegments(url.toString(), deadline);
+
+    if (segments.length) {
+      translatedFrom = { code: track.languageCode, name: trackName(track) };
+    }
   }
-  if (!segments.length) segments = await fetchSegments(track.baseUrl);
+
+  if (!segments.length) {
+    segments = await fetchSegments(track.baseUrl, deadline);
+  }
+
   if (!segments.length) {
     throw new HttpError(503, "YouTube returned an empty transcript for this video. Please try again later.");
   }
 
   const outLang = translatedFrom ? wanted : trackLang;
-  // Urdu is shown in Roman Urdu unless Urdu script was asked for.
   const roman = outLang === "ur" && requested !== "ur-arab";
-  if (roman) segments = segments.map((seg) => ({ ...seg, text: toRomanUrdu(seg.text) }));
+
+  if (roman) {
+    segments = segments.map((seg) => ({
+      ...seg,
+      text: toRomanUrdu(seg.text),
+    }));
+  }
+
   let title = player.videoDetails?.title || "";
-  if (roman && hasUrduScript(title)) title = toRomanUrdu(title);
+
+  if (roman && hasUrduScript(title)) {
+    title = toRomanUrdu(title);
+  }
 
   const available = [];
+
   for (const t of tracks) {
     const b = languageBase(t.languageCode);
+
     if (b === "ur") {
-      available.push({ code: "ur", name: "Urdu (Roman Urdu)", auto: t.kind === "asr" });
-      available.push({ code: "ur-Arab", name: "Urdu (Urdu script)", auto: t.kind === "asr" });
+      available.push(
+        { code: "ur", name: "Urdu (Roman Urdu)", auto: t.kind === "asr" },
+        { code: "ur-Arab", name: "Urdu (Urdu script)", auto: t.kind === "asr" }
+      );
     } else {
-      available.push({ code: t.languageCode, name: trackName(t), auto: t.kind === "asr" });
+      available.push({
+        code: t.languageCode,
+        name: trackName(t),
+        auto: t.kind === "asr",
+      });
     }
   }
+
   if (!tracks.some((t) => languageBase(t.languageCode) === "en")) {
-    available.push({ code: "en", name: "English (translated)", auto: true, translated: true });
+    available.push({
+      code: "en",
+      name: "English (translated)",
+      auto: true,
+      translated: true,
+    });
   }
+
   if (translatedFrom && wanted !== "en") {
-    available.push({ code: wanted, name: `${languageName(wanted)} (translated)`, auto: true, translated: true });
+    available.push({
+      code: wanted,
+      name: `${languageName(wanted)} (translated)`,
+      auto: true,
+      translated: true,
+    });
   }
+
   const unique = [...new Map(available.map((l) => [l.code, l])).values()];
 
   return {

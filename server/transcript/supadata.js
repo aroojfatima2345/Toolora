@@ -5,7 +5,7 @@ import { toRomanUrdu } from "./romanUrdu.js";
 
 const API_BASE = "https://api.supadata.ai/v1";
 
-async function requestSupadata(url, apiKey, timeout = 12000) {
+async function requestSupadata(url, apiKey, timeout = 8000) {
   const response = await fetchWithTimeout(
     url,
     {
@@ -18,6 +18,7 @@ async function requestSupadata(url, apiKey, timeout = 12000) {
   );
 
   let data = {};
+
   try {
     data = await response.json();
   } catch {
@@ -28,12 +29,15 @@ async function requestSupadata(url, apiKey, timeout = 12000) {
     if (response.status === 401) {
       throw new HttpError(503, "Supadata authentication failed. Check the API key.");
     }
+
     if (response.status === 402) {
       throw new HttpError(503, "Supadata AI transcription is not available on the current plan.");
     }
+
     if (response.status === 429) {
       throw new HttpError(503, "Supadata rate limit reached. Please try again later.");
     }
+
     if (response.status === 404 || response.status === 206) {
       throw new HttpError(404, "AI transcription is not available for this video.");
     }
@@ -46,20 +50,30 @@ async function requestSupadata(url, apiKey, timeout = 12000) {
 }
 
 async function getSupadataResult(url, apiKey) {
-  let data = await requestSupadata(url, apiKey);
+  // Initial generation request: maximum 8 seconds.
+  let data = await requestSupadata(url, apiKey, 8000);
 
   if (!data.jobId) return data;
 
-  const deadline = Date.now() + 45000;
+  // Polling gets a separate maximum 25-second budget.
+  const deadline = Date.now() + 25000;
   const jobUrl = `${API_BASE}/transcript/${encodeURIComponent(data.jobId)}`;
 
   while (Date.now() < deadline) {
-    await new Promise((resolve) => setTimeout(resolve, 2000));
+    const remaining = deadline - Date.now();
+
+    await new Promise((resolve) =>
+      setTimeout(resolve, Math.min(2000, remaining))
+    );
+
+    const timeLeft = deadline - Date.now();
+
+    if (timeLeft <= 0) break;
 
     data = await requestSupadata(
       jobUrl,
       apiKey,
-      Math.max(1000, Math.min(10000, deadline - Date.now()))
+      Math.min(8000, timeLeft)
     );
 
     if (data.status === "failed") {

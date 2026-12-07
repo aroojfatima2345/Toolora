@@ -23,7 +23,7 @@ function toParagraphs(segments) {
   return paragraphs.join("\n\n");
 }
 
-const REQUEST_TIMEOUT_MS = 30000;
+const REQUEST_TIMEOUT_MS = 50000;
 
 function errorForStatus(status, body) {
   if (body?.error) return body.error;

@@ -5,20 +5,36 @@
 import { HttpError } from "./errors.js";
 import { ANDROID_VERSION, UA_ANDROID, UA_WEB, fetchWithTimeout } from "./http.js";
 
-export async function playerFromInnertube(videoId) {
-  const res = await fetchWithTimeout("https://www.youtube.com/youtubei/v1/player?prettyPrint=false", {
-    method: "POST",
-    headers: { "Content-Type": "application/json", "User-Agent": UA_ANDROID },
-    body: JSON.stringify({
-      videoId,
-      context: { client: { clientName: "ANDROID", clientVersion: ANDROID_VERSION, androidSdkVersion: 30, hl: "en", gl: "US" } },
-    }),
-  });
+export async function playerFromInnertube(videoId, deadline = null) {
+  const res = await fetchWithTimeout(
+    "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", "User-Agent": UA_ANDROID },
+      body: JSON.stringify({
+        videoId,
+        context: {
+          client: {
+            clientName: "ANDROID",
+            clientVersion: ANDROID_VERSION,
+            androidSdkVersion: 30,
+            hl: "en",
+            gl: "US",
+          },
+        },
+      }),
+    },
+    9000,
+    deadline
+  );
 
   console.info("[transcript] Innertube HTTP status:", res.status);
 
   if (res.status === 429) {
-    throw new HttpError(503, "YouTube is rate-limiting requests right now. Please try again in a few minutes.");
+    throw new HttpError(
+      503,
+      "YouTube is rate-limiting requests right now. Please try again in a few minutes."
+    );
   }
 
   if (!res.ok) return null;
@@ -26,14 +42,19 @@ export async function playerFromInnertube(videoId) {
   return res.json();
 }
 
-export async function playerFromWatchPage(videoId) {
-  const res = await fetchWithTimeout(`https://www.youtube.com/watch?v=${videoId}&hl=en`, {
-    headers: {
-      "User-Agent": UA_WEB,
-      "Accept-Language": "en-US,en;q=0.9",
-      Cookie: "CONSENT=YES+1",
+export async function playerFromWatchPage(videoId, deadline = null) {
+  const res = await fetchWithTimeout(
+    `https://www.youtube.com/watch?v=${videoId}&hl=en`,
+    {
+      headers: {
+        "User-Agent": UA_WEB,
+        "Accept-Language": "en-US,en;q=0.9",
+        Cookie: "CONSENT=YES+1",
+      },
     },
-  });
+    9000,
+    deadline
+  );
 
   console.info("[transcript] Watch page HTTP status:", res.status);
 
@@ -76,21 +97,29 @@ export async function playerFromWatchPage(videoId) {
   }
 }
 
-export async function getPlayer(videoId) {
-  let player = await playerFromInnertube(videoId);
-  let tracks = player?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+export async function getPlayer(videoId, deadline = null) {
+  let player = await playerFromInnertube(videoId, deadline);
+  let tracks =
+    player?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
 
-  console.info("[transcript] Innertube player status:", player?.playabilityStatus?.status || "NO_PLAYER");
+  console.info(
+    "[transcript] Innertube player status:",
+    player?.playabilityStatus?.status || "NO_PLAYER"
+  );
   console.info("[transcript] Innertube caption tracks:", tracks?.length || 0);
 
   if (!tracks?.length) {
-    const webPlayer = await playerFromWatchPage(videoId);
+    const webPlayer = await playerFromWatchPage(videoId, deadline);
 
     if (webPlayer) player = webPlayer;
 
-    tracks = webPlayer?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
+    tracks =
+      webPlayer?.captions?.playerCaptionsTracklistRenderer?.captionTracks;
 
-    console.info("[transcript] Watch page player status:", webPlayer?.playabilityStatus?.status || "NO_PLAYER");
+    console.info(
+      "[transcript] Watch page player status:",
+      webPlayer?.playabilityStatus?.status || "NO_PLAYER"
+    );
     console.info("[transcript] Watch page caption tracks:", tracks?.length || 0);
   }
 
