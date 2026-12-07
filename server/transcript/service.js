@@ -13,8 +13,9 @@ import { HttpError } from "./errors.js";
 import { getPlayer } from "./player.js";
 import { fetchSegments, languageBase, pickTrack, trackName } from "./captions.js";
 import { hasUrduScript, toRomanUrdu } from "./romanUrdu.js";
+import { getSupadataTranscript } from "./supadata.js";
 
-export async function getTranscript(videoId, preferredLang = "auto") {
+async function getYouTubeTranscript(videoId, preferredLang = "auto") {
   const found = await getPlayer(videoId);
   const { player } = found;
   let { tracks } = found;
@@ -103,5 +104,42 @@ function languageName(code) {
     return new Intl.DisplayNames(["en"], { type: "language" }).of(code) || code;
   } catch {
     return code;
+  }
+}
+
+export async function getTranscript(videoId, preferredLang = "auto") {
+  try {
+    return await getYouTubeTranscript(videoId, preferredLang);
+  } catch (youtubeError) {
+    const noCaptions =
+      youtubeError?.status === 404 &&
+      /no captions|empty transcript/i.test(youtubeError.message || "");
+
+    const shouldFallback =
+      process.env.VERCEL === "1" &&
+      Boolean(process.env.SUPADATA_API_KEY) &&
+      (youtubeError?.status === 503 || noCaptions);
+
+    if (!shouldFallback) {
+      throw youtubeError;
+    }
+
+    console.warn("[transcript] YouTube unavailable; trying Supadata fallback.");
+
+    try {
+      return await getSupadataTranscript(videoId, preferredLang);
+    } catch (supadataError) {
+      console.error(
+        "[transcript] Supadata fallback failed:",
+        supadataError?.status || "unknown error"
+      );
+
+      if (supadataError?.status) throw supadataError;
+
+      throw new HttpError(
+        503,
+        "YouTube captions are unavailable and AI transcription could not be completed. Please try again later."
+      );
+    }
   }
 }
