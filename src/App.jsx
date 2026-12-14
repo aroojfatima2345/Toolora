@@ -174,7 +174,7 @@ function Home() {
 
           {filteredTools.length > 0 ? (
             <div className="row g-4">
-              {filteredTools.map((tool) => (
+              {/* {filteredTools.map((tool) => (
                 <div className="col-md-6 col-lg-4" key={tool.path}>
                   <Link to={tool.path} className="tool-card text-decoration-none d-block">
                     <div className="tool-icon" aria-hidden="true">
@@ -185,7 +185,51 @@ function Home() {
                     <span className="use-tool-btn">Use Tool →</span>
                   </Link>
                 </div>
-              ))}
+              ))} */}
+
+
+              {filteredTools.map((tool) => {
+                const isComingSoon = [
+                  "/youtube-transcript-generator",
+                  "/watermark-remover",
+                ].includes(tool.path);
+
+                const cardContent = (
+                  <>
+                    <div className="tool-icon" aria-hidden="true">
+                      {tool.icon}
+                    </div>
+                    <h3>{tool.title}</h3>
+                    <p>{tool.description}</p>
+
+                    {isComingSoon ? (
+                      <span className="badge bg-warning text-dark px-3 py-2">
+                        Coming Soon
+                      </span>
+                    ) : (
+                      <span className="use-tool-btn">Use Tool →</span>
+                    )}
+                  </>
+                );
+
+                return (
+                  <div className="col-md-6 col-lg-4" key={tool.path}>
+                    {isComingSoon ? (
+                      <div className="tool-card d-block h-100" aria-disabled="true">
+                        {cardContent}
+                      </div>
+                    ) : (
+                      <Link
+                        to={tool.path}
+                        className="tool-card text-decoration-none d-block"
+                      >
+                        {cardContent}
+                      </Link>
+                    )}
+                  </div>
+                );
+              })}
+
             </div>
           ) : (
             <div className="text-center py-5">
